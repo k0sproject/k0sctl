@@ -3,6 +3,7 @@ package phase
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/k0sproject/dig"
 	"github.com/k0sproject/k0sctl/pkg/apis/k0sctl.k0sproject.io/v1beta1/cluster"
@@ -48,6 +49,10 @@ func (p *ValidateFacts) Run(_ context.Context) error {
 	}
 
 	if err := p.validateNodeLocalLoadBalancing(); err != nil {
+		return err
+	}
+
+	if err := p.validateWorkerProfiles(); err != nil {
 		return err
 	}
 
@@ -224,6 +229,64 @@ func (p *ValidateFacts) validateNodeLocalLoadBalancing() error {
 func nodeLocalLoadBalancingEnabled(k0sConfig dig.Mapping) bool {
 	enabled, ok := k0sConfig.Dig("spec", "network", "nodeLocalLoadBalancing", "enabled").(bool)
 	return ok && enabled
+}
+
+// builtInWorkerProfiles are the worker profiles that k0s creates without them
+// being defined in spec.workerProfiles of the k0s config.
+var builtInWorkerProfiles = []string{"default", "default-windows"}
+
+// validateWorkerProfiles checks that the worker profile set in the profile field
+// of a host is built into k0s or defined in the k0s configuration the controllers
+// end up with.
+//
+// With dynamic config, k0sctl only sets the cluster wide configuration when it
+// initializes a new cluster. A running cluster has its worker profiles in its
+// ClusterConfig, which k0sctl does not read, and a restored cluster gets them
+// from the backup, so neither is checked.
+func (p *ValidateFacts) validateWorkerProfiles() error {
+	hosts := p.Config.Spec.Hosts.Filter(func(h *cluster.Host) bool {
+		return !h.Reset && h.Profile != ""
+	})
+	if len(hosts) == 0 {
+		return nil
+	}
+
+	if p.Config.Spec.K0s.DynamicConfig {
+		leader := p.Config.Spec.K0sLeader()
+		if p.RestoreFrom != "" || (leader != nil && leader.Metadata.K0sRunningVersion != nil) {
+			log.Debug("skipping the worker profile check: with dynamic config, the worker profiles are in the cluster's ClusterConfig")
+			return nil
+		}
+	}
+
+	k0sConfig, err := p.effectiveK0sConfig()
+	if err != nil {
+		return err
+	}
+	defined := workerProfileNames(k0sConfig)
+
+	for _, h := range hosts {
+		if !slices.Contains(builtInWorkerProfiles, h.Profile) && !slices.Contains(defined, h.Profile) {
+			return fmt.Errorf("%s: worker profile %q is not defined in spec.k0s.config.spec.workerProfiles", h, h.Profile)
+		}
+	}
+
+	return nil
+}
+
+// workerProfileNames returns the names of the worker profiles defined in
+// spec.workerProfiles of the k0s config.
+func workerProfileNames(k0sConfig dig.Mapping) []string {
+	profiles, _ := k0sConfig.Dig("spec", "workerProfiles").([]any)
+	names := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		if m, ok := profile.(dig.Mapping); ok {
+			if name := m.DigString("name"); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // effectiveK0sConfig returns the k0s configuration the controllers end up with. It is chosen the

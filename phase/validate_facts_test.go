@@ -317,3 +317,101 @@ func TestWarnMultipleControllersWithoutLoadBalancer(t *testing.T) {
 		})
 	})
 }
+
+func TestValidateWorkerProfiles(t *testing.T) {
+	profiles := func(names ...string) dig.Mapping {
+		var list []any
+		for _, name := range names {
+			list = append(list, dig.Mapping{"name": name, "values": dig.Mapping{"maxPods": 200}})
+		}
+		return dig.Mapping{"spec": dig.Mapping{"workerProfiles": list}}
+	}
+	newPhase := func(k0sConfig dig.Mapping, hosts ...*cluster.Host) *ValidateFacts {
+		return &ValidateFacts{GenericPhase: GenericPhase{Config: &v1beta1.Cluster{Spec: &cluster.Spec{
+			Hosts: append(cluster.Hosts{{Role: "controller"}}, hosts...),
+			K0s:   &cluster.K0s{Config: k0sConfig},
+		}}}}
+	}
+	worker := func(profile string) *cluster.Host {
+		return &cluster.Host{Role: "worker", Profile: profile}
+	}
+	const notDefined = `worker profile "other" is not defined in spec.k0s.config.spec.workerProfiles`
+
+	t.Run("defined profile", func(t *testing.T) {
+		require.NoError(t, newPhase(profiles("custom", "other"), worker("custom"), worker("other")).validateWorkerProfiles())
+	})
+
+	t.Run("undefined profile", func(t *testing.T) {
+		require.ErrorContains(t, newPhase(profiles("custom"), worker("custom"), worker("other")).validateWorkerProfiles(), notDefined)
+	})
+
+	t.Run("built-in profiles", func(t *testing.T) {
+		require.NoError(t, newPhase(nil, worker("default"), worker("default-windows")).validateWorkerProfiles())
+	})
+
+	t.Run("no profile", func(t *testing.T) {
+		require.NoError(t, newPhase(nil, worker("")).validateWorkerProfiles())
+	})
+
+	t.Run("reset host", func(t *testing.T) {
+		h := worker("other")
+		h.Reset = true
+		require.NoError(t, newPhase(profiles("custom"), h).validateWorkerProfiles())
+	})
+
+	// When spec.k0s.config is left out, the configuration that is already on the leader is kept
+	t.Run("existing configuration", func(t *testing.T) {
+		withExisting := func(k0sConfig dig.Mapping, existing string) *ValidateFacts {
+			p := newPhase(k0sConfig, worker("other"))
+			p.Config.Spec.Hosts[0].Metadata.K0sExistingConfig = existing
+			return p
+		}
+
+		t.Run("with the profile", func(t *testing.T) {
+			require.NoError(t, withExisting(nil, "spec:\n  workerProfiles:\n  - name: other\n").validateWorkerProfiles())
+		})
+
+		t.Run("without the profile", func(t *testing.T) {
+			require.ErrorContains(t, withExisting(nil, "spec:\n  workerProfiles:\n  - name: custom\n").validateWorkerProfiles(), notDefined)
+		})
+
+		t.Run("replaced by a provided configuration", func(t *testing.T) {
+			require.ErrorContains(t, withExisting(profiles("custom"), "spec:\n  workerProfiles:\n  - name: other\n").validateWorkerProfiles(), notDefined)
+		})
+
+		t.Run("unreadable", func(t *testing.T) {
+			require.ErrorContains(t, withExisting(nil, "spec: [").validateWorkerProfiles(), "unmarshal existing k0s config")
+		})
+	})
+
+	// With dynamic config, the leader only gets the full configuration when it initializes a new cluster
+	t.Run("dynamic config", func(t *testing.T) {
+		newDynamic := func() *ValidateFacts {
+			p := newPhase(profiles("custom"), worker("other"))
+			p.Config.Spec.K0s.DynamicConfig = true
+			return p
+		}
+
+		t.Run("new cluster", func(t *testing.T) {
+			require.ErrorContains(t, newDynamic().validateWorkerProfiles(), notDefined)
+		})
+
+		t.Run("running cluster", func(t *testing.T) {
+			p := newDynamic()
+			p.Config.Spec.Hosts[0].Metadata.K0sRunningVersion = version.MustParse("v1.33.1+k0s.0")
+			require.NoError(t, p.validateWorkerProfiles())
+		})
+
+		t.Run("restored cluster", func(t *testing.T) {
+			p := newDynamic()
+			p.RestoreFrom = "backup.tar.gz"
+			require.NoError(t, p.validateWorkerProfiles())
+		})
+	})
+
+	t.Run("restored cluster without dynamic config", func(t *testing.T) {
+		p := newPhase(profiles("custom"), worker("other"))
+		p.RestoreFrom = "backup.tar.gz"
+		require.ErrorContains(t, p.validateWorkerProfiles(), notDefined)
+	})
+}
