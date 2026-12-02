@@ -51,8 +51,15 @@ func (p *Restore) Prepare(config *v1beta1.Cluster) error {
 
 // Run the phase
 func (p *Restore) Run(ctx context.Context) error {
-	// Push the backup file to controller
 	h := p.leader
+
+	if !p.IsWet() {
+		p.DryMsgf(h, "upload the backup file %s and restore the cluster state using `%s`", p.RestoreFrom,
+			h.K0sRestoreCommand("<backup file>"))
+		return nil
+	}
+
+	// Push the backup file to controller
 	tmpDir, err := h.FS().MkdirTemp("", "")
 	if err != nil {
 		return err
