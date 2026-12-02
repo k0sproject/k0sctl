@@ -267,10 +267,13 @@ func (p *InstallWorkers) Run(ctx context.Context) error {
 			h.Metadata.Ready = true
 		} else {
 			log.Infof("%s: waiting for node to become ready", h)
+			if customCNI(p.Config) {
+				log.Warnf("%s: the network provider is \"custom\", the node won't become ready until a CNI is installed, use --no-wait to skip waiting", h)
+			}
 
 			if p.IsWet() {
 				if err := retry.WithDefaultTimeout(ctx, node.KubeNodeReadyFunc(h)); err != nil {
-					return err
+					return nodeReadyError(p.Config, err)
 				}
 				h.Metadata.Ready = true
 			}
@@ -280,4 +283,23 @@ func (p *InstallWorkers) Run(ctx context.Context) error {
 
 		return nil
 	})
+}
+
+// customCNI returns true when the k0s config sets the network provider to
+// "custom", meaning k0s doesn't deploy a CNI and nodes stay NotReady until
+// one is installed.
+func customCNI(config *v1beta1.Cluster) bool {
+	if config == nil || config.Spec == nil || config.Spec.K0s == nil {
+		return false
+	}
+	return strings.EqualFold(config.Spec.K0s.Config.DigString("spec", "network", "provider"), "custom")
+}
+
+// nodeReadyError adds a hint about the custom network provider to an error
+// from waiting for a node to become ready.
+func nodeReadyError(config *v1beta1.Cluster, err error) error {
+	if !customCNI(config) {
+		return err
+	}
+	return fmt.Errorf("%w (the network provider is \"custom\", so nodes stay NotReady until a CNI is installed, use --no-wait to skip waiting)", err)
 }
