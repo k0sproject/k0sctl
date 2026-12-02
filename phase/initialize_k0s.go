@@ -54,9 +54,13 @@ func (p *InitializeK0s) ShouldRun() bool {
 	return p.leader != nil && !p.leader.Reset
 }
 
-// CleanUp cleans up the environment override file
+// CleanUp cleans up the environment override file and resets k0s on the leader when it never became ready.
+// A leader that came up stays as it is when a later phase fails, like the controllers in InstallControllers.
 func (p *InitializeK0s) CleanUp() {
 	h := p.leader
+	if h.Metadata.Ready {
+		return
+	}
 
 	log.Infof("%s: cleaning up", h)
 	if len(h.Environment) > 0 {
@@ -66,7 +70,7 @@ func (p *InitializeK0s) CleanUp() {
 			log.Warnf("%s: failed to clean up service environment: %s", h, err.Error())
 		}
 	}
-	if h.Metadata.K0sInstalled {
+	if h.Metadata.K0sInstalled && p.IsWet() {
 		if err := h.Sudo().Exec(h.K0sResetCommand()); err != nil {
 			log.Warnf("%s: k0s reset failed", h)
 		}
