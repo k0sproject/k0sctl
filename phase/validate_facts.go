@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/k0sproject/dig"
+	"github.com/k0sproject/k0sctl/pkg/apis/k0sctl.k0sproject.io/v1beta1"
 	"github.com/k0sproject/k0sctl/pkg/apis/k0sctl.k0sproject.io/v1beta1/cluster"
 	"github.com/k0sproject/version"
 	log "github.com/sirupsen/logrus"
@@ -355,17 +356,22 @@ func workerProfileNames(k0sConfig dig.Mapping) []string {
 	return names
 }
 
+// effectiveK0sConfig returns the k0s configuration the controllers end up with.
+func (p *ValidateFacts) effectiveK0sConfig() (dig.Mapping, error) {
+	return effectiveK0sConfig(p.Config)
+}
+
 // effectiveK0sConfig returns the k0s configuration the controllers end up with. It is chosen the
 // same way as in ConfigureK0s: when spec.k0s.config is left out, the configuration that is already
 // on the leader is kept.
-func (p *ValidateFacts) effectiveK0sConfig() (dig.Mapping, error) {
-	if len(p.Config.Spec.K0s.Config) > 0 {
-		return p.Config.Spec.K0s.Config, nil
+func effectiveK0sConfig(config *v1beta1.Cluster) (dig.Mapping, error) {
+	if len(config.Spec.K0s.Config) > 0 {
+		return config.Spec.K0s.Config, nil
 	}
 
-	leader := p.Config.Spec.K0sLeader()
+	leader := config.Spec.K0sLeader()
 	if leader == nil || leader.Metadata.K0sExistingConfig == "" {
-		return p.Config.Spec.K0s.Config, nil
+		return config.Spec.K0s.Config, nil
 	}
 
 	existing := make(dig.Mapping)
