@@ -50,3 +50,22 @@ func TestInitializeK0sCleanUp(t *testing.T) {
 		})
 	}
 }
+
+// A dry run must not change the host, also when the leader has an environment to clean up.
+func TestInitializeK0sCleanUpDryRunEnvironment(t *testing.T) {
+	var mr *rigtest.MockRunner
+	h := newMockHost(t, "controller0", func(m *rigtest.MockRunner) {
+		mr = m
+	})
+	h.Role = "controller"
+	h.Environment = map[string]string{"HTTP_PROXY": "http://proxy:3128"}
+	h.Metadata.K0sInstalled = true
+
+	p := &InitializeK0s{
+		GenericPhase: GenericPhase{manager: &Manager{DryRun: true}},
+		leader:       h,
+	}
+	p.CleanUp()
+
+	require.Empty(t, mr.Commands())
+}
