@@ -56,6 +56,10 @@ func (p *ValidateFacts) Run(_ context.Context) error {
 		return err
 	}
 
+	if err := p.validateWorkerProfileChanges(); err != nil {
+		return err
+	}
+
 	// GatherK0sFacts enables dynamic config when the running cluster uses it,
 	// which the config validation could not see.
 	if err := p.Config.Spec.ValidateHostK0sConfig(); err != nil {
@@ -282,6 +286,28 @@ func (p *ValidateFacts) validateWorkerProfiles() error {
 			if !slices.Contains(workerProfileNames(controllerK0sConfig(c, baseConfig)), h.Profile) {
 				return fmt.Errorf("%s: worker profile %q is not defined in the k0s config of %s", h, h.Profile, c)
 			}
+		}
+	}
+
+	return nil
+}
+
+// validateWorkerProfileChanges refuses to change the worker profile of a host
+// that runs k0s when the k0s version is too old to reinstall it. The Reinstall
+// phase needs k0s install --force, so the change would be ignored.
+func (p *ValidateFacts) validateWorkerProfileChanges() error {
+	v := p.Config.Spec.K0s.Version
+	if v == nil || v.GreaterThanOrEqual(cluster.K0sForceFlagSince) {
+		return nil
+	}
+
+	for _, h := range p.Config.Spec.Hosts {
+		if h.Reset || h.Metadata.K0sRunningVersion == nil || h.InstallFlags.Include("--profile") {
+			continue
+		}
+		running := h.Metadata.K0sStatusArgs.GetValue("--profile")
+		if running != h.Profile {
+			return fmt.Errorf("%s: changing the worker profile from %q to %q is not supported in k0s version %s, it requires %s or later", h, running, h.Profile, v, cluster.K0sForceFlagSince)
 		}
 	}
 

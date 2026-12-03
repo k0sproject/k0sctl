@@ -475,3 +475,61 @@ func TestValidateWorkerProfiles(t *testing.T) {
 		require.ErrorContains(t, p.validateWorkerProfiles(), notDefined)
 	})
 }
+
+func TestValidateWorkerProfileChanges(t *testing.T) {
+	newPhase := func(k0sVersion string, running cluster.Flags, profile string) (*ValidateFacts, *cluster.Host) {
+		h := &cluster.Host{Role: "worker", Profile: profile}
+		h.Metadata.K0sRunningVersion = version.MustParse("v1.27.1+k0s.0")
+		h.Metadata.K0sStatusArgs = running
+		p := &ValidateFacts{GenericPhase: GenericPhase{Config: &v1beta1.Cluster{Spec: &cluster.Spec{
+			Hosts: cluster.Hosts{h},
+			K0s:   &cluster.K0s{Version: version.MustParse(k0sVersion)},
+		}}}}
+		return p, h
+	}
+	const old = "v1.27.1+k0s.0"
+	const notSupported = "is not supported in k0s version v1.27.1+k0s.0"
+
+	t.Run("changed on an old version", func(t *testing.T) {
+		p, _ := newPhase(old, cluster.Flags{"--profile=custom"}, "other")
+		require.ErrorContains(t, p.validateWorkerProfileChanges(), notSupported)
+	})
+
+	t.Run("set on an old version", func(t *testing.T) {
+		p, _ := newPhase(old, nil, "custom")
+		require.ErrorContains(t, p.validateWorkerProfileChanges(), notSupported)
+	})
+
+	t.Run("removed on an old version", func(t *testing.T) {
+		p, _ := newPhase(old, cluster.Flags{"--profile=custom"}, "")
+		require.ErrorContains(t, p.validateWorkerProfileChanges(), notSupported)
+	})
+
+	t.Run("unchanged on an old version", func(t *testing.T) {
+		p, _ := newPhase(old, cluster.Flags{"--profile=custom"}, "custom")
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
+	t.Run("changed on a supported version", func(t *testing.T) {
+		p, _ := newPhase(cluster.K0sForceFlagSince.String(), cluster.Flags{"--profile=custom"}, "other")
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
+	t.Run("not installed", func(t *testing.T) {
+		p, h := newPhase(old, nil, "custom")
+		h.Metadata.K0sRunningVersion = nil
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
+	t.Run("reset host", func(t *testing.T) {
+		p, h := newPhase(old, cluster.Flags{"--profile=custom"}, "other")
+		h.Reset = true
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
+	t.Run("set in installFlags", func(t *testing.T) {
+		p, h := newPhase(old, cluster.Flags{"--profile=custom"}, "")
+		h.InstallFlags = cluster.Flags{"--profile=other"}
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+}
