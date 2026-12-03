@@ -535,7 +535,8 @@ func (h *Host) K0sRole() string {
 }
 
 func (h *Host) K0sInstallFlags() (Flags, error) {
-	flags := Flags(h.InstallFlags)
+	// Copy the flags, so changing them here does not change h.InstallFlags.
+	flags := slices.Clone(h.InstallFlags)
 
 	flags.AddOrReplace(fmt.Sprintf("--data-dir=%s", quote(h.FS(), h.FS().NativePath(h.K0sDataDir()))))
 

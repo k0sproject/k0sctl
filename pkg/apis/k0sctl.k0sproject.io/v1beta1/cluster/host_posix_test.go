@@ -4,9 +4,11 @@ package cluster
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	rig "github.com/k0sproject/rig/v2"
+	"github.com/k0sproject/version"
 	"github.com/stretchr/testify/require"
 )
 
@@ -167,4 +169,27 @@ func TestFlagsChanged(t *testing.T) {
 		require.Equal(t, `--foo=baz --kubelet-extra-args='--bar=baz --foo="bar"' --data-dir=/tmp/data --single=true --token-file=/tmp/token --config=/tmp/foo.yaml`, flags.Join(h.FS()))
 		require.True(t, h.FlagsChanged())
 	})
+}
+
+// K0sInstallFlags must not change h.InstallFlags, also when they have spare
+// capacity that appends and deletes would write into.
+func TestK0sInstallFlagsKeepsInstallFlags(t *testing.T) {
+	h := Host{Role: "worker", DataDir: "/tmp/k0s", Profile: "custom", CompositeConfig: rig.CompositeConfig{Localhost: rig.LocalhostConfig(true)}}
+	_ = h.Connect(context.Background())
+	h.Configurer = &mockconfigurer{}
+	// The --force flag is dropped for this version.
+	h.Metadata.K0sBinaryVersion = version.MustParse("v1.27.1+k0s.0")
+	h.InstallFlags = append(make(Flags, 0, 10), "--force=true", "--data-dir=/old", "--foo=bar")
+	original := slices.Clone(h.InstallFlags)
+
+	flags, err := h.K0sInstallFlags()
+	require.NoError(t, err)
+	require.False(t, flags.Include("--force"))
+	require.Equal(t, original, h.InstallFlags)
+
+	h.Profile = "other"
+	flags, err = h.K0sInstallFlags()
+	require.NoError(t, err)
+	require.Equal(t, "other", flags.GetValue("--profile"))
+	require.Equal(t, original, h.InstallFlags)
 }
