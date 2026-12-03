@@ -27,6 +27,24 @@ func TestCustomCNI(t *testing.T) {
 	require.False(t, customCNI(nil))
 }
 
+// Without spec.k0s.config, k0sctl keeps the config that is already on the leader.
+func TestCustomCNIExistingConfig(t *testing.T) {
+	withExisting := func(k0sConfig dig.Mapping, existing string) *v1beta1.Cluster {
+		leader := &cluster.Host{Role: "controller"}
+		leader.Metadata.K0sExistingConfig = existing
+		return &v1beta1.Cluster{Spec: &cluster.Spec{
+			Hosts: cluster.Hosts{leader, {Role: "worker"}},
+			K0s:   &cluster.K0s{Config: k0sConfig},
+		}}
+	}
+
+	require.True(t, customCNI(withExisting(nil, "spec:\n  network:\n    provider: custom\n")))
+	require.False(t, customCNI(withExisting(nil, "spec:\n  network:\n    provider: calico\n")))
+	require.False(t, customCNI(withExisting(nil, "spec: [")))
+	// A provided configuration replaces the existing one.
+	require.False(t, customCNI(withExisting(clusterWithNetworkProvider("calico").Spec.K0s.Config, "spec:\n  network:\n    provider: custom\n")))
+}
+
 func TestNodeReadyError(t *testing.T) {
 	waitErr := errors.New("node worker-1 is not ready")
 

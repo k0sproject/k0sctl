@@ -287,12 +287,18 @@ func (p *InstallWorkers) Run(ctx context.Context) error {
 
 // customCNI returns true when the k0s config sets the network provider to
 // "custom", meaning k0s doesn't deploy a CNI and nodes stay NotReady until
-// one is installed.
+// one is installed. Without spec.k0s.config, it reads the config that is
+// already on the leader.
 func customCNI(config *v1beta1.Cluster) bool {
 	if config == nil || config.Spec == nil || config.Spec.K0s == nil {
 		return false
 	}
-	return strings.EqualFold(config.Spec.K0s.Config.DigString("spec", "network", "provider"), "custom")
+	k0sConfig, err := effectiveK0sConfig(config)
+	if err != nil {
+		log.Debugf("can't read the k0s config to find the network provider: %v", err)
+		return false
+	}
+	return strings.EqualFold(k0sConfig.DigString("spec", "network", "provider"), "custom")
 }
 
 // nodeReadyError adds a hint about the custom network provider to an error
