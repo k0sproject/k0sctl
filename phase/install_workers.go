@@ -97,6 +97,9 @@ func (p *InstallWorkers) After() error {
 
 // CleanUp attempts to clean up any changes after a failed install
 func (p *InstallWorkers) CleanUp() {
+	if !p.IsWet() {
+		return
+	}
 	_ = p.hosts.Filter(func(h *cluster.Host) bool {
 		return !h.Metadata.Ready
 	}).ParallelEach(context.Background(), func(_ context.Context, h *cluster.Host) error {
@@ -108,7 +111,7 @@ func (p *InstallWorkers) CleanUp() {
 				log.Warnf("%s: failed to clean up service environment: %v", h, err)
 			}
 		}
-		if h.Metadata.K0sInstalled && p.IsWet() {
+		if h.Metadata.K0sInstalled {
 			if err := h.Sudo().Exec(h.K0sResetCommand()); err != nil {
 				log.Warnf("%s: k0s reset failed", h)
 			}
