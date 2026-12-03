@@ -515,6 +515,26 @@ func TestValidateWorkerProfileChanges(t *testing.T) {
 		require.NoError(t, p.validateWorkerProfileChanges())
 	})
 
+	t.Run("existing binary on an old version", func(t *testing.T) {
+		p, h := newPhase(cluster.K0sForceFlagSince.String(), cluster.Flags{"--profile=custom"}, "other")
+		h.UseExistingK0s = true
+		h.Metadata.K0sBinaryVersion = version.MustParse(old)
+		require.ErrorContains(t, p.validateWorkerProfileChanges(), notSupported)
+	})
+
+	t.Run("existing binary on a supported version", func(t *testing.T) {
+		p, h := newPhase(cluster.K0sForceFlagSince.String(), cluster.Flags{"--profile=custom"}, "other")
+		h.UseExistingK0s = true
+		h.Metadata.K0sBinaryVersion = cluster.K0sForceFlagSince
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
+	t.Run("old binary that gets replaced", func(t *testing.T) {
+		p, h := newPhase(cluster.K0sForceFlagSince.String(), cluster.Flags{"--profile=custom"}, "other")
+		h.Metadata.K0sBinaryVersion = version.MustParse(old)
+		require.NoError(t, p.validateWorkerProfileChanges())
+	})
+
 	t.Run("not installed", func(t *testing.T) {
 		p, h := newPhase(old, nil, "custom")
 		h.Metadata.K0sRunningVersion = nil

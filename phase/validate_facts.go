@@ -293,11 +293,13 @@ func (p *ValidateFacts) validateWorkerProfiles() error {
 }
 
 // validateWorkerProfileChanges refuses to change the worker profile of a host
-// that runs k0s when the k0s version is too old to reinstall it. The Reinstall
-// phase needs k0s install --force, so the change would be ignored.
+// that runs k0s when the k0s version is too old to reinstall it, because the
+// change would be ignored. The Reinstall phase runs only when the configured
+// version supports k0s install --force, and each host needs a binary that
+// supports it. A host with useExistingK0s keeps its installed binary.
 func (p *ValidateFacts) validateWorkerProfileChanges() error {
-	v := p.Config.Spec.K0s.Version
-	if v == nil || v.GreaterThanOrEqual(cluster.K0sForceFlagSince) {
+	target := p.Config.Spec.K0s.Version
+	if target == nil {
 		return nil
 	}
 
@@ -306,7 +308,14 @@ func (p *ValidateFacts) validateWorkerProfileChanges() error {
 			continue
 		}
 		running := h.Metadata.K0sStatusArgs.GetValue("--profile")
-		if running != h.Profile {
+		if running == h.Profile {
+			continue
+		}
+		v := target
+		if h.UseExistingK0s && h.Metadata.K0sBinaryVersion != nil && h.Metadata.K0sBinaryVersion.LessThan(v) {
+			v = h.Metadata.K0sBinaryVersion
+		}
+		if v.LessThan(cluster.K0sForceFlagSince) {
 			return fmt.Errorf("%s: changing the worker profile from %q to %q is not supported in k0s version %s, it requires %s or later", h, running, h.Profile, v, cluster.K0sForceFlagSince)
 		}
 	}
