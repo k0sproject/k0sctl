@@ -134,7 +134,7 @@ func (s *Spec) ValidateHostK0sConfig() error {
 		if s.K0s == nil || len(s.K0s.Config) == 0 {
 			return fmt.Errorf("%s: k0s.config requires spec.k0s.config to be set", h)
 		}
-		if s.dynamicConfigEnabled() {
+		if s.DynamicConfigEnabled() {
 			return fmt.Errorf("%s: k0s.config can't be used with dynamic config", h)
 		}
 		if err := validateHostClusterWideKeys(h.K0s.Config); err != nil {
@@ -144,10 +144,10 @@ func (s *Spec) ValidateHostK0sConfig() error {
 	return nil
 }
 
-// dynamicConfigEnabled reports whether k0s runs with dynamic config. Like
+// DynamicConfigEnabled reports whether k0s runs with dynamic config. Like
 // InitializeK0s, it also counts --enable-dynamic-config in the controller
 // install flags.
-func (s *Spec) dynamicConfigEnabled() bool {
+func (s *Spec) DynamicConfigEnabled() bool {
 	if s.K0s != nil && s.K0s.DynamicConfig {
 		return true
 	}

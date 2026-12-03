@@ -409,6 +409,66 @@ func TestValidateWorkerProfiles(t *testing.T) {
 		})
 	})
 
+	// InitializeK0s only sets spec.k0s.dynamicConfig from the install flags of a new leader later
+	t.Run("dynamic config from the install flags", func(t *testing.T) {
+		newFlagged := func() *ValidateFacts {
+			p := newPhase(profiles("custom"), worker("other"))
+			p.Config.Spec.Hosts[0].InstallFlags = cluster.Flags{"--enable-dynamic-config"}
+			return p
+		}
+
+		t.Run("new cluster", func(t *testing.T) {
+			require.ErrorContains(t, newFlagged().validateWorkerProfiles(), notDefined)
+		})
+
+		t.Run("restored cluster", func(t *testing.T) {
+			p := newFlagged()
+			p.RestoreFrom = "backup.tar.gz"
+			require.NoError(t, p.validateWorkerProfiles())
+		})
+
+		t.Run("disabled", func(t *testing.T) {
+			p := newFlagged()
+			p.Config.Spec.Hosts[0].InstallFlags = cluster.Flags{"--enable-dynamic-config=false"}
+			p.RestoreFrom = "backup.tar.gz"
+			require.ErrorContains(t, p.validateWorkerProfiles(), notDefined)
+		})
+	})
+
+	// ConfigureK0s merges the k0s.config of a controller over spec.k0s.config
+	t.Run("controller configuration", func(t *testing.T) {
+		withOverrides := func(base dig.Mapping, overrides ...dig.Mapping) *ValidateFacts {
+			p := newPhase(base, worker("other"))
+			p.Config.Spec.Hosts = p.Config.Spec.Hosts[1:]
+			for _, o := range overrides {
+				c := &cluster.Host{Role: "controller"}
+				if o != nil {
+					c.K0s = &cluster.HostK0s{Config: o}
+				}
+				p.Config.Spec.Hosts = append(cluster.Hosts{c}, p.Config.Spec.Hosts...)
+			}
+			return p
+		}
+		const notOnController = `worker profile "other" is not defined in the k0s config of`
+
+		t.Run("defined in every override", func(t *testing.T) {
+			require.NoError(t, withOverrides(profiles("custom"), profiles("other"), profiles("other")).validateWorkerProfiles())
+		})
+
+		t.Run("removed by an override", func(t *testing.T) {
+			require.ErrorContains(t, withOverrides(profiles("other"), profiles("custom")).validateWorkerProfiles(), notOnController)
+		})
+
+		t.Run("cleared by a null", func(t *testing.T) {
+			cleared := dig.Mapping{"spec": dig.Mapping{"workerProfiles": nil}}
+			require.ErrorContains(t, withOverrides(profiles("other"), cleared).validateWorkerProfiles(), notOnController)
+		})
+
+		t.Run("differs between controllers", func(t *testing.T) {
+			require.ErrorContains(t, withOverrides(profiles("custom"), profiles("other"), nil).validateWorkerProfiles(), notOnController)
+		})
+	})
+
 	t.Run("restored cluster without dynamic config", func(t *testing.T) {
 		p := newPhase(profiles("custom"), worker("other"))
 		p.RestoreFrom = "backup.tar.gz"

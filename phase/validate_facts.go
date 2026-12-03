@@ -236,8 +236,9 @@ func nodeLocalLoadBalancingEnabled(k0sConfig dig.Mapping) bool {
 var builtInWorkerProfiles = []string{"default", "default-windows"}
 
 // validateWorkerProfiles checks that the worker profile set in the profile field
-// of a host is built into k0s or defined in the k0s configuration the controllers
-// end up with.
+// of a host is built into k0s or defined in the k0s configuration of every
+// controller. Any controller can become the leader that serves the worker
+// profiles, so each one must define it.
 //
 // With dynamic config, k0sctl only sets the cluster wide configuration when it
 // initializes a new cluster. A running cluster has its worker profiles in its
@@ -251,7 +252,9 @@ func (p *ValidateFacts) validateWorkerProfiles() error {
 		return nil
 	}
 
-	if p.Config.Spec.K0s.DynamicConfig {
+	// The install flags can enable dynamic config on a new leader before
+	// InitializeK0s sets spec.k0s.dynamicConfig.
+	if p.Config.Spec.DynamicConfigEnabled() {
 		leader := p.Config.Spec.K0sLeader()
 		if p.RestoreFrom != "" || (leader != nil && leader.Metadata.K0sRunningVersion != nil) {
 			log.Debug("skipping the worker profile check: with dynamic config, the worker profiles are in the cluster's ClusterConfig")
@@ -259,19 +262,47 @@ func (p *ValidateFacts) validateWorkerProfiles() error {
 		}
 	}
 
-	k0sConfig, err := p.effectiveK0sConfig()
+	baseConfig, err := p.effectiveK0sConfig()
 	if err != nil {
 		return err
 	}
-	defined := workerProfileNames(k0sConfig)
+
+	controllers := p.Config.Spec.Hosts.Filter(func(h *cluster.Host) bool {
+		return h.IsController() && !h.Reset
+	})
 
 	for _, h := range hosts {
-		if !slices.Contains(builtInWorkerProfiles, h.Profile) && !slices.Contains(defined, h.Profile) {
+		if slices.Contains(builtInWorkerProfiles, h.Profile) {
+			continue
+		}
+		if !slices.Contains(workerProfileNames(baseConfig), h.Profile) && !slices.ContainsFunc(controllers, hasHostK0sConfig) {
 			return fmt.Errorf("%s: worker profile %q is not defined in spec.k0s.config.spec.workerProfiles", h, h.Profile)
+		}
+		for _, c := range controllers {
+			if !slices.Contains(workerProfileNames(controllerK0sConfig(c, baseConfig)), h.Profile) {
+				return fmt.Errorf("%s: worker profile %q is not defined in the k0s config of %s", h, h.Profile, c)
+			}
 		}
 	}
 
 	return nil
+}
+
+// hasHostK0sConfig reports whether the host has a k0s.config override.
+func hasHostK0sConfig(h *cluster.Host) bool {
+	return h.K0s != nil && len(h.K0s.Config) > 0
+}
+
+// controllerK0sConfig returns the k0s config of a controller. It merges the
+// k0s.config override of the host over the base config the same way as
+// ConfigureK0s: lists are replaced and a null clears a value.
+func controllerK0sConfig(h *cluster.Host, baseConfig dig.Mapping) dig.Mapping {
+	if !hasHostK0sConfig(h) {
+		return baseConfig
+	}
+	cfg := baseConfig.Dup()
+	cfg.Merge(h.K0s.Config, dig.WithOverwrite(), dig.WithNillify())
+	return cfg
 }
 
 // workerProfileNames returns the names of the worker profiles defined in
