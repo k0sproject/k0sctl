@@ -54,9 +54,14 @@ func (p *InitializeK0s) ShouldRun() bool {
 	return p.leader != nil && !p.leader.Reset
 }
 
-// CleanUp cleans up the environment override file
+// CleanUp cleans up the environment override file and resets k0s on the leader when it never became ready.
+// A leader that came up stays as it is when a later phase fails, like the controllers in InstallControllers.
+// A dry run changes nothing on the host.
 func (p *InitializeK0s) CleanUp() {
 	h := p.leader
+	if h.Metadata.Ready || !p.IsWet() {
+		return
+	}
 
 	log.Infof("%s: cleaning up", h)
 	if len(h.Environment) > 0 {
