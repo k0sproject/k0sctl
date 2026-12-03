@@ -713,7 +713,9 @@ func (h *Host) UpdateK0sBinary(path string, version *version.Version) error {
 		return fmt.Errorf("updated k0s binary version is %s not %s", updatedVersion, version)
 	}
 
-	h.Metadata.K0sBinaryVersion = version
+	// A custom binary can have another version. Store the installed one, so
+	// that k0sctl only uses the flags it supports, such as --force.
+	h.Metadata.K0sBinaryVersion = updatedVersion
 
 	return nil
 }

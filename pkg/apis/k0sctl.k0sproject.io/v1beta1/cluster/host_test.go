@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -18,7 +19,10 @@ import (
 	cfg "github.com/k0sproject/k0sctl/configurer"
 	"github.com/k0sproject/k0sctl/configurer/linux"
 	rig "github.com/k0sproject/rig/v2"
+	"github.com/k0sproject/rig/v2/cmd"
 	"github.com/k0sproject/rig/v2/protocol/ssh"
+	"github.com/k0sproject/rig/v2/remotefs"
+	"github.com/k0sproject/rig/v2/rigtest"
 	"github.com/k0sproject/version"
 	"github.com/stretchr/testify/require"
 )
@@ -216,4 +220,43 @@ func TestHostEtcdPeerAddress(t *testing.T) {
 	require.Equal(t, "203.0.113.1", h.EtcdPeerAddress())
 	h.K0s = &HostK0s{Config: dig.Mapping{"spec": dig.Mapping{"storage": dig.Mapping{"etcd": dig.Mapping{"peerAddress": ""}}}}}
 	require.Equal(t, "203.0.113.1", h.EtcdPeerAddress())
+}
+
+func TestUpdateK0sBinary(t *testing.T) {
+	newHost := func(t *testing.T, installed string) *Host {
+		t.Helper()
+		mr := rigtest.NewMockRunner()
+		mr.AddCommand(rigtest.Contains("k0s version"), func(a *rigtest.A) error {
+			_, err := io.WriteString(a.Stdout, installed+"\n")
+			return err
+		})
+		posixFS := remotefs.NewPosixFS(mr)
+		client, err := rig.NewClient(
+			rig.WithConnection(mr.MockConnection),
+			rig.WithRemoteFSProvider(func(_ cmd.Runner) (remotefs.FS, error) {
+				return posixFS, nil
+			}),
+		)
+		require.NoError(t, err)
+		return &Host{Client: client, Configurer: &mockconfigurer{}}
+	}
+	target := version.MustParse("v1.34.1+k0s.0")
+
+	t.Run("custom binary with another version", func(t *testing.T) {
+		h := newHost(t, "v1.27.1+k0s.0")
+		h.K0sBinaryPath = "/local/k0s"
+		require.NoError(t, h.UpdateK0sBinary("/tmp/k0s.tmp", target))
+		require.Equal(t, "v1.27.1+k0s.0", h.Metadata.K0sBinaryVersion.String())
+	})
+
+	t.Run("expected version", func(t *testing.T) {
+		h := newHost(t, target.String())
+		require.NoError(t, h.UpdateK0sBinary("/tmp/k0s.tmp", target))
+		require.Equal(t, target.String(), h.Metadata.K0sBinaryVersion.String())
+	})
+
+	t.Run("unexpected version", func(t *testing.T) {
+		h := newHost(t, "v1.27.1+k0s.0")
+		require.ErrorContains(t, h.UpdateK0sBinary("/tmp/k0s.tmp", target), "updated k0s binary version is v1.27.1+k0s.0 not v1.34.1+k0s.0")
+	})
 }
