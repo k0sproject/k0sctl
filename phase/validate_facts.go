@@ -3,6 +3,7 @@ package phase
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/k0sproject/dig"
 	"github.com/k0sproject/k0sctl/pkg/apis/k0sctl.k0sproject.io/v1beta1/cluster"
@@ -48,6 +49,14 @@ func (p *ValidateFacts) Run(_ context.Context) error {
 	}
 
 	if err := p.validateNodeLocalLoadBalancing(); err != nil {
+		return err
+	}
+
+	if err := p.validateWorkerProfiles(); err != nil {
+		return err
+	}
+
+	if err := p.validateWorkerProfileChanges(); err != nil {
 		return err
 	}
 
@@ -224,6 +233,126 @@ func (p *ValidateFacts) validateNodeLocalLoadBalancing() error {
 func nodeLocalLoadBalancingEnabled(k0sConfig dig.Mapping) bool {
 	enabled, ok := k0sConfig.Dig("spec", "network", "nodeLocalLoadBalancing", "enabled").(bool)
 	return ok && enabled
+}
+
+// builtInWorkerProfiles are the worker profiles that k0s creates without them
+// being defined in spec.workerProfiles of the k0s config.
+var builtInWorkerProfiles = []string{"default", "default-windows"}
+
+// validateWorkerProfiles checks that the worker profile set in the profile field
+// of a host is built into k0s or defined in the k0s configuration of every
+// controller. Any controller can become the leader that serves the worker
+// profiles, so each one must define it.
+//
+// With dynamic config, k0sctl only sets the cluster wide configuration when it
+// initializes a new cluster. A running cluster has its worker profiles in its
+// ClusterConfig, which k0sctl does not read, and a restored cluster gets them
+// from the backup, so neither is checked.
+func (p *ValidateFacts) validateWorkerProfiles() error {
+	hosts := p.Config.Spec.Hosts.Filter(func(h *cluster.Host) bool {
+		return !h.Reset && h.Profile != ""
+	})
+	if len(hosts) == 0 {
+		return nil
+	}
+
+	// The install flags can enable dynamic config on a new leader before
+	// InitializeK0s sets spec.k0s.dynamicConfig.
+	if p.Config.Spec.DynamicConfigEnabled() {
+		leader := p.Config.Spec.K0sLeader()
+		if p.RestoreFrom != "" || (leader != nil && leader.Metadata.K0sRunningVersion != nil) {
+			log.Debug("skipping the worker profile check: with dynamic config, the worker profiles are in the cluster's ClusterConfig")
+			return nil
+		}
+	}
+
+	baseConfig, err := p.effectiveK0sConfig()
+	if err != nil {
+		return err
+	}
+
+	controllers := p.Config.Spec.Hosts.Filter(func(h *cluster.Host) bool {
+		return h.IsController() && !h.Reset
+	})
+
+	for _, h := range hosts {
+		if slices.Contains(builtInWorkerProfiles, h.Profile) {
+			continue
+		}
+		if !slices.Contains(workerProfileNames(baseConfig), h.Profile) && !slices.ContainsFunc(controllers, hasHostK0sConfig) {
+			return fmt.Errorf("%s: worker profile %q is not defined in spec.k0s.config.spec.workerProfiles", h, h.Profile)
+		}
+		for _, c := range controllers {
+			if !slices.Contains(workerProfileNames(controllerK0sConfig(c, baseConfig)), h.Profile) {
+				return fmt.Errorf("%s: worker profile %q is not defined in the k0s config of %s", h, h.Profile, c)
+			}
+		}
+	}
+
+	return nil
+}
+
+// validateWorkerProfileChanges refuses to change the worker profile of a host
+// that runs k0s when the k0s version is too old to reinstall it, because the
+// change would be ignored. The Reinstall phase runs only when the configured
+// version supports k0s install --force, and each host needs a binary that
+// supports it. A host with useExistingK0s keeps its installed binary.
+func (p *ValidateFacts) validateWorkerProfileChanges() error {
+	target := p.Config.Spec.K0s.Version
+	if target == nil {
+		return nil
+	}
+
+	for _, h := range p.Config.Spec.Hosts {
+		if h.Reset || h.Metadata.K0sRunningVersion == nil || h.InstallFlags.Include("--profile") {
+			continue
+		}
+		running := h.Metadata.K0sStatusArgs.GetValue("--profile")
+		if running == h.Profile {
+			continue
+		}
+		v := target
+		if h.UseExistingK0s && h.Metadata.K0sBinaryVersion != nil && h.Metadata.K0sBinaryVersion.LessThan(v) {
+			v = h.Metadata.K0sBinaryVersion
+		}
+		if v.LessThan(cluster.K0sForceFlagSince) {
+			return fmt.Errorf("%s: changing the worker profile from %q to %q is not supported in k0s version %s, it requires %s or later", h, running, h.Profile, v, cluster.K0sForceFlagSince)
+		}
+	}
+
+	return nil
+}
+
+// hasHostK0sConfig reports whether the host has a k0s.config override.
+func hasHostK0sConfig(h *cluster.Host) bool {
+	return h.K0s != nil && len(h.K0s.Config) > 0
+}
+
+// controllerK0sConfig returns the k0s config of a controller. It merges the
+// k0s.config override of the host over the base config the same way as
+// ConfigureK0s: lists are replaced and a null clears a value.
+func controllerK0sConfig(h *cluster.Host, baseConfig dig.Mapping) dig.Mapping {
+	if !hasHostK0sConfig(h) {
+		return baseConfig
+	}
+	cfg := baseConfig.Dup()
+	cfg.Merge(h.K0s.Config, dig.WithOverwrite(), dig.WithNillify())
+	return cfg
+}
+
+// workerProfileNames returns the names of the worker profiles defined in
+// spec.workerProfiles of the k0s config.
+func workerProfileNames(k0sConfig dig.Mapping) []string {
+	profiles, _ := k0sConfig.Dig("spec", "workerProfiles").([]any)
+	names := make([]string, 0, len(profiles))
+	for _, profile := range profiles {
+		if m, ok := profile.(dig.Mapping); ok {
+			if name := m.DigString("name"); name != "" {
+				names = append(names, name)
+			}
+		}
+	}
+	return names
 }
 
 // effectiveK0sConfig returns the k0s configuration the controllers end up with. It is chosen the
