@@ -14,26 +14,23 @@ k0sctl installs and manages k0s. Report vulnerabilities in k0s itself to the
 Do not report security issues in public GitHub issues, pull requests or
 discussions.
 
-Report a vulnerability in one of these ways:
+Report a vulnerability with GitHub [private vulnerability reporting]:
 
-1. Use GitHub [private vulnerability reporting]:
-   * Go to the [Security tab] of the repository.
-   * Click "Advisories".
-   * Click "Report a vulnerability".
-   * Fill in the details. See below for what to include.
+* Go to the [Security tab] of the repository.
+* Click "Advisories".
+* Click "Report a vulnerability".
+* Fill in the details. See below for what to include.
 
-2. Send an email to cncf-k0s-maintainers@lists.cncf.io.
-
-We prefer GitHub private vulnerability reporting. It gives a private channel
-where the reporter and the maintainers can coordinate the fix and the
-disclosure.
+This gives a private channel where the reporter and the maintainers can
+coordinate the fix and the disclosure.
 
 We try to acknowledge reports within 3 working days. If you get no
-response, contact the maintainers by email to confirm that we received the
-report.
+response, contact one of the [maintainers] directly to confirm that we
+received the report.
 
 [private vulnerability reporting]: https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability
 [Security tab]: https://github.com/k0sproject/k0sctl/security
+[maintainers]: https://github.com/k0sproject/k0s/blob/main/MAINTAINERS.md
 
 ### What to include
 
