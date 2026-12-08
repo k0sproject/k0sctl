@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/a8m/envsubst"
@@ -495,6 +496,11 @@ type loghook struct {
 	Formatter log.Formatter
 
 	levels []log.Level
+	// logrus fires hooks without holding its own lock and the phases log from
+	// one goroutine per host, so writes have to be serialized here. The
+	// windows ansicolor writer keeps parser state between writes and panics
+	// when two lines go through it at the same time.
+	mu sync.Mutex
 }
 
 func (h *loghook) SetLevel(level log.Level) {
@@ -516,6 +522,8 @@ func (h *loghook) Fire(entry *log.Entry) error {
 		fmt.Fprintf(os.Stderr, "Unable to format log entry: %v", err)
 		return err
 	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	_, err = h.Writer.Write(line)
 	return err
 }
