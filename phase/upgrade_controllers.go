@@ -60,6 +60,9 @@ func (p *UpgradeControllers) After() error {
 
 // CleanUp cleans up the environment override files on hosts
 func (p *UpgradeControllers) CleanUp() {
+	if !p.IsWet() {
+		return
+	}
 	for _, h := range p.hosts {
 		if len(h.Environment) > 0 {
 			if svc, err := h.Sudo().Service(h.K0sServiceName()); err != nil {
