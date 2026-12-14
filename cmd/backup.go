@@ -36,44 +36,39 @@ var backupCommand = &cli.Command{
 	Before: actions(initLogging, initConfig, initManager, displayLogo, displayCopyright),
 	After:  actions(cancelTimeout),
 	Action: func(ctx *cli.Context) error {
+		manager := ctx.Context.Value(ctxManagerKey{}).(*phase.Manager)
 		var resultErr error
 		var out io.Writer
-		localFile := ctx.String("output")
 
-		if localFile == "" {
-			f, err := filepath.Abs(fmt.Sprintf("k0s_backup_%d.tar.gz", time.Now().Unix()))
-			if err != nil {
-				resultErr = fmt.Errorf("failed to generate local filename: %w", err)
-				return resultErr
-			}
-			localFile = f
-		}
-
-		defer func() {
-			if out != nil && resultErr != nil && localFile != "" {
-				if err := os.Remove(localFile); err != nil {
-					log.Warnf("failed to clean up incomplete backup file %s: %s", localFile, err)
+		if !manager.DryRun {
+			localFile := ctx.String("output")
+			if localFile == "" {
+				f, err := filepath.Abs(fmt.Sprintf("k0s_backup_%d.tar.gz", time.Now().Unix()))
+				if err != nil {
+					return fmt.Errorf("failed to generate local filename: %w", err)
 				}
+				localFile = f
 			}
-		}()
 
-		if out == nil {
-			f, err := os.OpenFile(localFile, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o600)
+			backupFile, err := os.OpenFile(localFile, os.O_RDWR|os.O_CREATE|os.O_SYNC, 0o600)
 			if err != nil {
-				resultErr = fmt.Errorf("open local file for writing: %w", err)
-				return resultErr
+				return fmt.Errorf("open local file for writing: %w", err)
 			}
-			backupFile := f
 			defer func() {
 				if err := backupFile.Close(); err != nil {
 					log.Warnf("failed to close backup file %s: %v", localFile, err)
 				}
+				if resultErr != nil {
+					if err := os.Remove(localFile); err != nil {
+						log.Warnf("failed to clean up incomplete backup file %s: %s", localFile, err)
+					}
+				}
 			}()
-			out = f
+			out = backupFile
 		}
 
 		backupAction := action.Backup{
-			Manager: ctx.Context.Value(ctxManagerKey{}).(*phase.Manager),
+			Manager: manager,
 			Out:     out,
 		}
 
