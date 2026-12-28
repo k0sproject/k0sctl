@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -87,7 +88,7 @@ func (f Flags) Index(s string) int {
 		flag = s[:sepidx]
 	}
 	for i, v := range f {
-		if v == s || strings.HasPrefix(v, flag+"=") || strings.HasPrefix(v, flag+" ") {
+		if v == flag || strings.HasPrefix(v, flag+"=") || strings.HasPrefix(v, flag+" ") {
 			return i
 		}
 	}
@@ -217,6 +218,23 @@ func (f Flags) Map() map[string]string {
 	return res
 }
 
+// comparableValue returns the value of a flag in the form k0s stores it in its
+// service arguments: a flag without a value is stored as "true", and the order
+// of the labels is not kept.
+func (f Flags) comparableValue(s string) string {
+	flag := f.Get(s)
+	if !strings.ContainsAny(flag, "= ") {
+		return "true"
+	}
+	value := f.GetValue(s)
+	if strings.HasPrefix(flag, "--labels=") {
+		labels := strings.Split(value, ",")
+		slices.Sort(labels)
+		return strings.Join(labels, ",")
+	}
+	return value
+}
+
 // Equals compares the flags with another Flags and returns true if they have the same flags and values, ignoring order
 func (f Flags) Equals(b Flags) bool {
 	if len(f) != len(b) {
@@ -226,9 +244,7 @@ func (f Flags) Equals(b Flags) bool {
 		if !b.Include(flag) {
 			return false
 		}
-		ourValue := f.GetValue(flag)
-		theirValue := b.GetValue(flag)
-		if ourValue != theirValue {
+		if f.comparableValue(flag) != b.comparableValue(flag) {
 			return false
 		}
 	}

@@ -141,6 +141,26 @@ func TestEquals(t *testing.T) {
 	require.False(t, flags1.Equals(flags2))
 }
 
+func TestFlagWithoutValueIsFound(t *testing.T) {
+	flags := Flags{"--enable-worker"}
+	flags.AddUnlessExist("--enable-worker=true")
+	require.Equal(t, Flags{"--enable-worker"}, flags)
+	flags.AddOrReplace("--enable-worker=true")
+	require.Equal(t, Flags{"--enable-worker=true"}, flags)
+}
+
+// k0s stores the install flags in its own form, which k0s status reports back.
+func TestEqualsStoredForm(t *testing.T) {
+	require.True(t, Flags{"--debug"}.Equals(Flags{"--debug=true"}))
+	require.True(t, Flags{"--debug=true"}.Equals(Flags{"--debug"}))
+	require.False(t, Flags{"--debug"}.Equals(Flags{"--debug=false"}))
+	require.False(t, Flags{"--profile="}.Equals(Flags{"--profile=true"}))
+
+	require.True(t, Flags{"--labels=b=2,a=1"}.Equals(Flags{"--labels=a=1,b=2"}))
+	require.False(t, Flags{"--labels=b=2,a=1"}.Equals(Flags{"--labels=a=1,b=3"}))
+	require.False(t, Flags{"--labels=b=2,a=1"}.Equals(Flags{"--labels=a=1"}))
+}
+
 func TestNewFlags(t *testing.T) {
 	t.Run("basic", func(t *testing.T) {
 		flags, err := NewFlags("--hello=world --bar=baz")
