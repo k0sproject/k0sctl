@@ -43,6 +43,14 @@ func (p *DaemonReload) ShouldRun() bool {
 	return len(p.hosts) > 0
 }
 
+// DryRun reports which hosts would reload their service manager.
+func (p *DaemonReload) DryRun() error {
+	for _, h := range p.hosts {
+		p.DryMsg(h, "reload service manager")
+	}
+	return nil
+}
+
 // Run the phase
 func (p *DaemonReload) Run(ctx context.Context) error {
 	return p.parallelDo(ctx, p.hosts, func(ctx context.Context, h *cluster.Host) error {
